@@ -18,6 +18,10 @@ const (
 	DefaultBaseURL = "https://program.fakturaxl.pl/api"
 	// DefaultTimeout is the default HTTP client timeout.
 	DefaultTimeout = 30 * time.Second
+	// Version is the client library version.
+	Version = "devel"
+	// userAgent is the User-Agent header sent with all requests.
+	userAgent = "go-fakturaxl/" + Version
 )
 
 // API endpoint constants.
@@ -232,6 +236,7 @@ func (c *Client) do(ctx context.Context, endpoint string, request any, response 
 	}
 
 	req.Header.Set("Content-Type", "application/xml; charset=utf-8")
+	req.Header.Set("User-Agent", userAgent)
 
 	// Execute request
 	resp, err := c.httpClient.Do(req)
