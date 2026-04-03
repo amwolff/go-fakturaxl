@@ -1,7 +1,10 @@
+//go:build integration
+
 package fakturaxl_test
 
 import (
 	"context"
+	"os"
 	"testing"
 	"time"
 
@@ -10,114 +13,341 @@ import (
 	"github.com/amwolff/go-fakturaxl"
 )
 
-func TestCreateAndGetDocument(t *testing.T) {
-	client := getTestClient(t)
-
-	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
-	defer cancel()
-
-	// Create document (cleanup is handled by createTestDocument)
-	docID := createTestDocument(ctx, t, client)
-
-	// Verify document exists by getting it
-	resp, err := client.GetDocument(ctx, docID)
+func testClient(t *testing.T) *fakturaxl.Client {
+	t.Helper()
+	token := os.Getenv("AMWOLFF_GO_FAKTURAXL_TEST_API_TOKEN")
+	if token == "" {
+		t.Skip("AMWOLFF_GO_FAKTURAXL_TEST_API_TOKEN not set; skipping integration test")
+	}
+	c, err := fakturaxl.NewClient(token)
 	assert.NoError(t, err)
-	assert.Equal(t, docID, resp.DocumentID)
+	return c
 }
 
-func TestCreateAndDeleteDocument(t *testing.T) {
-	client := getTestClient(t)
+func TestGetDocument(t *testing.T) {
+	c := testClient(t)
+	ctx := context.Background()
 
-	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
-	defer cancel()
-
-	// Create document directly (not using createTestDocument to control cleanup)
-	doc := fakturaxl.Document{
+	// First create a document so we have a known ID to read back.
+	created, err := c.CreateDocument(ctx, &fakturaxl.CreateDocumentRequest{
 		DocumentType:  fakturaxl.DocumentTypeVATInvoice,
 		IssueDate:     time.Now().Format("2006-01-02"),
-		SaleDate:      time.Now().Format("2006-01-02"),
-		Currency:      "PLN",
 		PaymentMethod: fakturaxl.PaymentMethodTransfer,
-		Language:      fakturaxl.LanguagePolish,
-		Buyer: &fakturaxl.Buyer{
-			Type:       fakturaxl.ClientTypeIndividual,
-			FirstName:  "Test",
-			LastName:   "User",
-			Street:     "ul. Testowa 1",
-			PostalCode: "00-001",
-			City:       "Warszawa",
-			Country:    "PL",
-			Email:      "test@example.test",
+		Buyer: fakturaxl.Buyer{
+			Name:    "Test Buyer Sp. z o.o.",
+			NIP:     "5252344078",
+			Address: "ul. Testowa 1",
+			Postal:  "00-001",
+			City:    "Warszawa",
 		},
-		LineItems: []fakturaxl.LineItem{
+		Items: []fakturaxl.InvoiceItem{
 			{
-				Name:       "Test Item",
-				Quantity:   fakturaxl.QuantityFromInt(1),
-				Unit:       "szt.",
-				VAT:        fakturaxl.VATRate23,
-				GrossValue: fakturaxl.Grosze(12300),
+				Name:         "Usługa testowa",
+				Quantity:     1,
+				Unit:         "szt",
+				VATRate:      "23",
+				UnitNetPrice: 100.00,
 			},
 		},
-	}
-
-	createResp, err := client.CreateDocument(ctx, doc)
-	if err != nil {
-		if fakturaxl.IsPackageLimitReached(err) {
-			t.Skip("skipping test: account package limit reached")
-		}
-		t.Fatalf("failed to create test document: %v", err)
-	}
-	docID := createResp.DocumentID
-
-	// Verify document exists
-	getResp, err := client.GetDocument(ctx, docID)
+	})
 	assert.NoError(t, err)
-	assert.Equal(t, docID, getResp.DocumentID)
+	t.Cleanup(func() {
+		assert.NoError(t, c.DeleteDocument(context.Background(), &fakturaxl.DeleteDocumentRequest{
+			DocumentID: created.DocumentID,
+		}))
+	})
+	assert.True(t, created.DocumentID > 0)
 
-	// Delete document
-	err = client.DeleteDocument(ctx, docID)
+	doc, err := c.GetDocument(ctx, &fakturaxl.GetDocumentRequest{
+		DocumentID: created.DocumentID,
+	})
 	assert.NoError(t, err)
-
-	// Verify document is gone
-	_, err = client.GetDocument(ctx, docID)
-	assert.Error(t, err)
-	assert.True(t, fakturaxl.IsNotFound(err))
+	assert.Equal(t, created.DocumentID, doc.DocumentID)
+	assert.Equal(t, "Test Buyer Sp. z o.o.", doc.Buyer.Name)
 }
 
-func TestUpdateDocument(t *testing.T) {
-	client := getTestClient(t)
+func TestCreateDocument(t *testing.T) {
+	c := testClient(t)
+	ctx := context.Background()
 
-	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
-	defer cancel()
-
-	docID := createTestDocument(ctx, t, client)
-
-	// Verify initial state - should be unpaid
-	beforeResp, err := client.GetDocument(ctx, docID)
+	resp, err := c.CreateDocument(ctx, &fakturaxl.CreateDocumentRequest{
+		DocumentType:  fakturaxl.DocumentTypeVATInvoice,
+		IssueDate:     time.Now().Format("2006-01-02"),
+		PaymentMethod: fakturaxl.PaymentMethodCash,
+		Buyer: fakturaxl.Buyer{
+			Name:    "Kupujący Sp. z o.o.",
+			NIP:     "5252344078",
+			Address: "ul. Próbna 5",
+			Postal:  "01-001",
+			City:    "Kraków",
+		},
+		Items: []fakturaxl.InvoiceItem{
+			{
+				Name:         "Produkt A",
+				Quantity:     2,
+				Unit:         "szt",
+				VATRate:      "8",
+				UnitNetPrice: 50.00,
+			},
+			{
+				Name:         "Produkt B",
+				Quantity:     1,
+				Unit:         "szt",
+				VATRate:      "23",
+				UnitNetPrice: 200.00,
+			},
+		},
+		Notes: "Faktura integracyjna – do usunięcia",
+	})
 	assert.NoError(t, err)
-	assert.Equal(t, "nieopłacona", beforeResp.PaymentStatus)
+	t.Cleanup(func() {
+		assert.NoError(t, c.DeleteDocument(context.Background(), &fakturaxl.DeleteDocumentRequest{
+			DocumentID: resp.DocumentID,
+		}))
+	})
+	assert.True(t, resp.DocumentID > 0)
+	assert.True(t, resp.DocumentNumber != "")
+}
 
-	// Update payment status to partial
-	err = client.UpdateDocument(ctx, fakturaxl.UpdateDocumentRequest{
-		DocumentID:    docID,
-		PaymentStatus: fakturaxl.PaymentStatusPartial,
-		PaidAmount:    fakturaxl.Grosze(5000),
+func TestCreateCorrectiveDocument(t *testing.T) {
+	c := testClient(t)
+	ctx := context.Background()
+
+	// Create the original invoice.
+	original, err := c.CreateDocument(ctx, &fakturaxl.CreateDocumentRequest{
+		DocumentType:  fakturaxl.DocumentTypeVATInvoice,
+		IssueDate:     time.Now().Format("2006-01-02"),
+		PaymentMethod: fakturaxl.PaymentMethodTransfer,
+		Buyer: fakturaxl.Buyer{
+			Name:    "Nabywca Test Sp. z o.o.",
+			NIP:     "5252344078",
+			Address: "ul. Testowa 10",
+			Postal:  "00-100",
+			City:    "Warszawa",
+		},
+		Items: []fakturaxl.InvoiceItem{
+			{
+				Name:         "Usługa oryginalna",
+				Quantity:     1,
+				Unit:         "szt",
+				VATRate:      "23",
+				UnitNetPrice: 500.00,
+			},
+		},
+	})
+	assert.NoError(t, err)
+	t.Cleanup(func() {
+		assert.NoError(t, c.DeleteDocument(context.Background(), &fakturaxl.DeleteDocumentRequest{
+			DocumentID: original.DocumentID,
+		}))
+	})
+
+	// Create a corrective invoice.
+	corrective, err := c.CreateDocument(ctx, &fakturaxl.CreateDocumentRequest{
+		DocumentType:  fakturaxl.DocumentTypeCorrectiveInvoice,
+		IssueDate:     time.Now().Format("2006-01-02"),
+		PaymentMethod: fakturaxl.PaymentMethodTransfer,
+		Buyer: fakturaxl.Buyer{
+			Name:    "Nabywca Test Sp. z o.o.",
+			NIP:     "5252344078",
+			Address: "ul. Testowa 10",
+			Postal:  "00-100",
+			City:    "Warszawa",
+		},
+		Correction: &fakturaxl.Correction{
+			CorrectedDocumentID: original.DocumentID,
+			Reason:              "Korekta ilości",
+		},
+		ItemsBefore: []fakturaxl.InvoiceItem{
+			{
+				Name:         "Usługa oryginalna",
+				Quantity:     1,
+				Unit:         "szt",
+				VATRate:      "23",
+				UnitNetPrice: 500.00,
+			},
+		},
+		ItemsAfter: []fakturaxl.InvoiceItem{
+			{
+				Name:         "Usługa oryginalna",
+				Quantity:     2,
+				Unit:         "szt",
+				VATRate:      "23",
+				UnitNetPrice: 500.00,
+			},
+		},
+	})
+	assert.NoError(t, err)
+	t.Cleanup(func() {
+		assert.NoError(t, c.DeleteDocument(context.Background(), &fakturaxl.DeleteDocumentRequest{
+			DocumentID: corrective.DocumentID,
+		}))
+	})
+	assert.True(t, corrective.DocumentID > 0)
+}
+
+func TestGetPDF(t *testing.T) {
+	c := testClient(t)
+	ctx := context.Background()
+
+	created, err := c.CreateDocument(ctx, &fakturaxl.CreateDocumentRequest{
+		DocumentType:  fakturaxl.DocumentTypeVATInvoice,
+		IssueDate:     time.Now().Format("2006-01-02"),
+		PaymentMethod: fakturaxl.PaymentMethodTransfer,
+		Buyer: fakturaxl.Buyer{
+			Name:    "PDF Test Sp. z o.o.",
+			NIP:     "5252344078",
+			Address: "ul. PDF 1",
+			Postal:  "00-001",
+			City:    "Warszawa",
+		},
+		Items: []fakturaxl.InvoiceItem{
+			{
+				Name:         "Usługa PDF",
+				Quantity:     1,
+				Unit:         "szt",
+				VATRate:      "23",
+				UnitNetPrice: 100.00,
+			},
+		},
+	})
+	assert.NoError(t, err)
+	t.Cleanup(func() {
+		assert.NoError(t, c.DeleteDocument(context.Background(), &fakturaxl.DeleteDocumentRequest{
+			DocumentID: created.DocumentID,
+		}))
+	})
+
+	// GET variant.
+	pdfResp, err := c.GetPDF(ctx, created.DocumentID)
+	assert.NoError(t, err)
+	assert.True(t, len(pdfResp.PDF) > 0)
+
+	// POST variant.
+	pdfResp2, err := c.GetPDFByID(ctx, &fakturaxl.GetPDFByIDRequest{
+		DocumentID: created.DocumentID,
+	})
+	assert.NoError(t, err)
+	assert.True(t, len(pdfResp2.PDF) > 0)
+}
+
+func TestSendEmail(t *testing.T) {
+	c := testClient(t)
+	ctx := context.Background()
+
+	created, err := c.CreateDocument(ctx, &fakturaxl.CreateDocumentRequest{
+		DocumentType:  fakturaxl.DocumentTypeVATInvoice,
+		IssueDate:     time.Now().Format("2006-01-02"),
+		PaymentMethod: fakturaxl.PaymentMethodTransfer,
+		Buyer: fakturaxl.Buyer{
+			Name:    "Email Test Sp. z o.o.",
+			NIP:     "5252344078",
+			Address: "ul. Mailowa 1",
+			Postal:  "00-001",
+			City:    "Warszawa",
+			Email:   "test@example.com",
+		},
+		Items: []fakturaxl.InvoiceItem{
+			{
+				Name:         "Usługa email",
+				Quantity:     1,
+				Unit:         "szt",
+				VATRate:      "23",
+				UnitNetPrice: 100.00,
+			},
+		},
+	})
+	assert.NoError(t, err)
+	t.Cleanup(func() {
+		assert.NoError(t, c.DeleteDocument(context.Background(), &fakturaxl.DeleteDocumentRequest{
+			DocumentID: created.DocumentID,
+		}))
+	})
+
+	err = c.SendEmail(ctx, &fakturaxl.SendEmailRequest{
+		DocumentID: created.DocumentID,
+		AttachPDF:  true,
+	})
+	assert.NoError(t, err)
+}
+
+func TestDeleteDocument(t *testing.T) {
+	c := testClient(t)
+	ctx := context.Background()
+
+	created, err := c.CreateDocument(ctx, &fakturaxl.CreateDocumentRequest{
+		DocumentType:  fakturaxl.DocumentTypeVATInvoice,
+		IssueDate:     time.Now().Format("2006-01-02"),
+		PaymentMethod: fakturaxl.PaymentMethodCash,
+		Buyer: fakturaxl.Buyer{
+			Name:    "Delete Test Sp. z o.o.",
+			NIP:     "5252344078",
+			Address: "ul. Kasowania 1",
+			Postal:  "00-001",
+			City:    "Warszawa",
+		},
+		Items: []fakturaxl.InvoiceItem{
+			{
+				Name:         "Do skasowania",
+				Quantity:     1,
+				Unit:         "szt",
+				VATRate:      "23",
+				UnitNetPrice: 10.00,
+			},
+		},
 	})
 	assert.NoError(t, err)
 
-	// Verify update is reflected
-	afterResp, err := client.GetDocument(ctx, docID)
+	err = c.DeleteDocument(ctx, &fakturaxl.DeleteDocumentRequest{
+		DocumentID: created.DocumentID,
+	})
 	assert.NoError(t, err)
-	assert.Equal(t, "częściowo opłacona", afterResp.PaymentStatus)
+
+	// Attempting to read the deleted document should return a not-found error.
+	_, err = c.GetDocument(ctx, &fakturaxl.GetDocumentRequest{
+		DocumentID: created.DocumentID,
+	})
+	assert.Error(t, err)
 }
 
-func TestGetNonExistentDocument(t *testing.T) {
-	client := getTestClient(t)
+func TestChangeDocumentStatus(t *testing.T) {
+	c := testClient(t)
+	ctx := context.Background()
 
-	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
-	defer cancel()
+	created, err := c.CreateDocument(ctx, &fakturaxl.CreateDocumentRequest{
+		DocumentType:  fakturaxl.DocumentTypeVATInvoice,
+		IssueDate:     time.Now().Format("2006-01-02"),
+		PaymentMethod: fakturaxl.PaymentMethodTransfer,
+		Buyer: fakturaxl.Buyer{
+			Name:    "Status Test Sp. z o.o.",
+			NIP:     "5252344078",
+			Address: "ul. Statusowa 1",
+			Postal:  "00-001",
+			City:    "Warszawa",
+		},
+		Items: []fakturaxl.InvoiceItem{
+			{
+				Name:         "Usługa statusowa",
+				Quantity:     1,
+				Unit:         "szt",
+				VATRate:      "23",
+				UnitNetPrice: 300.00,
+			},
+		},
+	})
+	assert.NoError(t, err)
+	t.Cleanup(func() {
+		assert.NoError(t, c.DeleteDocument(context.Background(), &fakturaxl.DeleteDocumentRequest{
+			DocumentID: created.DocumentID,
+		}))
+	})
 
-	_, err := client.GetDocument(ctx, fakturaxl.DocumentID("99999999999"))
-	assert.Error(t, err)
-	assert.True(t, fakturaxl.IsNotFound(err))
+	statusResp, err := c.ChangeDocumentStatus(ctx, &fakturaxl.ChangeStatusRequest{
+		DocumentID:    created.DocumentID,
+		Status:        fakturaxl.PaymentStatusPaid,
+		PaymentDate:   time.Now().Format("2006-01-02"),
+		PaymentMethod: fakturaxl.PaymentMethodTransfer,
+	})
+	assert.NoError(t, err)
+	assert.Equal(t, fakturaxl.PaymentStatusPaid, statusResp.Status)
 }

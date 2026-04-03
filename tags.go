@@ -1,39 +1,21 @@
 package fakturaxl
 
-import (
-	"context"
-	"fmt"
-	"strings"
-)
+import "context"
 
-// AddTags adds tags to a document.
-func (c *Client) AddTags(ctx context.Context, documentID DocumentID, tags []string) error {
-	req := &tagRequest{
-		APIToken:   c.apiToken,
-		DocumentID: documentID,
-		Tags:       strings.Join(tags, ","),
-	}
-
-	var resp TagResponse
-	if err := c.do(ctx, endpointAddTags, req, &resp); err != nil {
-		return fmt.Errorf("add tags: %w", err)
-	}
-
-	return checkResponse(resp.Code, resp.Message)
+// AddTags attaches one or more tags to an existing document.
+//
+// Endpoint: tagi_dodawanie.php (1 request/second).
+func (c *Client) AddTags(ctx context.Context, req *AddTagsRequest) error {
+	r := *req
+	r.APIToken = c.apiToken
+	return c.do(ctx, limiterAddTags, endpointAddTags, &r, nil, CodeTagsAdded)
 }
 
-// RemoveTags removes tags from a document.
-func (c *Client) RemoveTags(ctx context.Context, documentID DocumentID, tags []string) error {
-	req := &tagRequest{
-		APIToken:   c.apiToken,
-		DocumentID: documentID,
-		Tags:       strings.Join(tags, ","),
-	}
-
-	var resp TagResponse
-	if err := c.do(ctx, endpointRemoveTags, req, &resp); err != nil {
-		return fmt.Errorf("remove tags: %w", err)
-	}
-
-	return checkResponse(resp.Code, resp.Message)
+// RemoveTags detaches one or more tags from an existing document.
+//
+// Endpoint: tagi_kasowanie.php (1 request/second).
+func (c *Client) RemoveTags(ctx context.Context, req *RemoveTagsRequest) error {
+	r := *req
+	r.APIToken = c.apiToken
+	return c.do(ctx, limiterRemoveTags, endpointRemoveTags, &r, nil, CodeTagsRemoved)
 }

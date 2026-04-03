@@ -2,418 +2,530 @@ package fakturaxl
 
 import "encoding/xml"
 
-// DocumentID is a unique identifier for a document in the Faktura XL system.
-// Use this for most API operations (get, update, delete, etc.).
-type DocumentID string
+// BoolFlag is a boolean value that serializes as 0 (false) or 1 (true) in XML.
+// It matches the FakturaXL API's integer flag convention.
+type BoolFlag bool
 
-// DocumentCode is a unique code for a document, used primarily for PDF URLs.
-// This is different from DocumentID and should not be confused with it.
-type DocumentCode string
+// MarshalXML encodes BoolFlag as 0 or 1.
+func (b BoolFlag) MarshalXML(e *xml.Encoder, start xml.StartElement) error {
+	v := 0
+	if b {
+		v = 1
+	}
+	return e.EncodeElement(v, start)
+}
 
-// DocumentType represents the type of document (typ_faktury).
-type DocumentType int
-
-// Document type constants.
-const (
-	DocumentTypeVATInvoice        DocumentType = 0  // Faktura VAT
-	DocumentTypeProforma          DocumentType = 1  // Faktura Proforma
-	DocumentTypeCorrectionInvoice DocumentType = 4  // Faktura Korygująca
-	DocumentTypeReceipt           DocumentType = 6  // Paragon
-	DocumentTypeFinalInvoice      DocumentType = 3  // Faktura Końcowa
-	DocumentTypeAdvanceInvoice    DocumentType = 11 // Faktura Zaliczkowa
-	DocumentTypeMarginInvoice     DocumentType = 7  // Faktura Marża
-	DocumentTypeExportInvoice     DocumentType = 12 // Faktura Eksportowa
-	DocumentTypeInternalInvoice   DocumentType = 16 // Faktura Wewnętrzna
-	DocumentTypeReceiptInvoice    DocumentType = 14 // Faktura do paragonu
-)
-
-// PaymentStatus represents the payment status of a document.
-type PaymentStatus int
-
-// Payment status constants.
-const (
-	PaymentStatusUnpaid  PaymentStatus = 0
-	PaymentStatusPartial PaymentStatus = 1
-	PaymentStatusPaid    PaymentStatus = 2
-)
-
-// PaymentMethod represents the payment method (rodzaj_platnosci).
-type PaymentMethod string
-
-// Payment method constants.
-const (
-	PaymentMethodTransfer     PaymentMethod = "Przelew"
-	PaymentMethodCash         PaymentMethod = "Gotówka"
-	PaymentMethodCard         PaymentMethod = "Karta płatnicza"
-	PaymentMethodBLIK         PaymentMethod = "BLIK"
-	PaymentMethodPrzelewy24   PaymentMethod = "Przelewy24"
-	PaymentMethodPayU         PaymentMethod = "PayU"
-	PaymentMethodPayPal       PaymentMethod = "PayPal"
-	PaymentMethodCompensation PaymentMethod = "Kompensata"
-)
-
-// ClientType represents whether the client is a company or individual.
-type ClientType int
-
-// Client type constants.
-const (
-	ClientTypeCompany    ClientType = 0
-	ClientTypeIndividual ClientType = 1
-)
-
-// Language represents the document language.
-type Language int
-
-// Language constants.
-const (
-	LanguagePolish  Language = 0
-	LanguageEnglish Language = 1
-	LanguageGerman  Language = 2
-	LanguageFrench  Language = 3
-)
-
-// VATRate represents common VAT rates.
-type VATRate string
-
-// VAT rate constants.
-const (
-	VATRate23 VATRate = "23"
-	VATRate8  VATRate = "8"
-	VATRate5  VATRate = "5"
-	VATRate0  VATRate = "0"
-	VATRateZW VATRate = "zw" // Exempt
-	VATRateNP VATRate = "np" // Not applicable
-	VATRateOO VATRate = "oo" // Reverse charge
-)
-
-// PDFMode represents the PDF download mode.
-type PDFMode string
-
-// PDF mode constants.
-const (
-	PDFModeView     PDFMode = "1" // View in browser
-	PDFModeDownload PDFMode = "2" // Download attachment
-)
-
-// GTUSymbol represents GTU (tax group) symbols for items.
-type GTUSymbol string
-
-// GTU symbol constants.
-const (
-	GTUNone GTUSymbol = ""
-	GTU01   GTUSymbol = "GTU_01" // Alcoholic beverages
-	GTU02   GTUSymbol = "GTU_02" // Fuels
-	GTU03   GTUSymbol = "GTU_03" // Heating oils
-	GTU04   GTUSymbol = "GTU_04" // Tobacco products
-	GTU05   GTUSymbol = "GTU_05" // Waste
-	GTU06   GTUSymbol = "GTU_06" // Electronic devices
-	GTU07   GTUSymbol = "GTU_07" // Vehicles and parts
-	GTU08   GTUSymbol = "GTU_08" // Precious metals
-	GTU09   GTUSymbol = "GTU_09" // Medicines
-	GTU10   GTUSymbol = "GTU_10" // Buildings
-	GTU11   GTUSymbol = "GTU_11" // Greenhouse gas emissions
-	GTU12   GTUSymbol = "GTU_12" // Intangible services
-	GTU13   GTUSymbol = "GTU_13" // Transport services
-)
-
-// Seller represents seller information in a document.
+// Seller contains the details of the document issuer (sprzedawca).
 type Seller struct {
-	Name        string `xml:"nazwa,omitempty"`
-	NIP         string `xml:"nip,omitempty"`
-	Street      string `xml:"ulica_i_numer,omitempty"`
-	PostalCode  string `xml:"kod_pocztowy,omitempty"`
-	City        string `xml:"miejscowosc,omitempty"`
-	Country     string `xml:"kraj,omitempty"`
-	Email       string `xml:"email,omitempty"`
-	Phone       string `xml:"telefon,omitempty"`
-	Fax         string `xml:"fax,omitempty"`
-	Website     string `xml:"www,omitempty"`
-	BankAccount string `xml:"nr_konta_bankowego,omitempty"`
+	Name           string `xml:"nazwa"`
+	NIP            string `xml:"nip,omitempty"`
+	REGON          string `xml:"regon,omitempty"`
+	Address        string `xml:"ulica_i_numer,omitempty"`
+	Postal         string `xml:"kod_pocztowy,omitempty"`
+	City           string `xml:"miejscowosc,omitempty"`
+	Country        string `xml:"kraj,omitempty"`
+	Phone          string `xml:"telefon,omitempty"`
+	Fax            string `xml:"fax,omitempty"`
+	Email          string `xml:"email,omitempty"`
+	Website        string `xml:"www,omitempty"`
+	BankAccount    string `xml:"nr_konta_bankowego,omitempty"`
+	AdditionalInfo string `xml:"dodatkowa_informacja,omitempty"`
 }
 
-// Buyer represents buyer/client information in a document.
+// Buyer contains the details of the document recipient (nabywca).
 type Buyer struct {
-	Type        ClientType `xml:"firma_lub_osoba_prywatna,omitempty"`
-	Name        string     `xml:"nazwa,omitempty"`
-	FirstName   string     `xml:"imie,omitempty"`
-	LastName    string     `xml:"nazwisko,omitempty"`
-	NIP         string     `xml:"nip,omitempty"`
-	Street      string     `xml:"ulica_i_numer,omitempty"`
-	PostalCode  string     `xml:"kod_pocztowy,omitempty"`
-	City        string     `xml:"miejscowosc,omitempty"`
-	Country     string     `xml:"kraj,omitempty"`
-	Email       string     `xml:"email,omitempty"`
-	Phone       string     `xml:"telefon,omitempty"`
-	BankAccount string     `xml:"nr_konta_bankowego,omitempty"`
+	Name           string      `xml:"nazwa"`
+	FirstName      string      `xml:"imie,omitempty"`
+	LastName       string      `xml:"nazwisko,omitempty"`
+	NIP            string      `xml:"nip,omitempty"`
+	REGON          string      `xml:"regon,omitempty"`
+	Address        string      `xml:"ulica_i_numer,omitempty"`
+	Postal         string      `xml:"kod_pocztowy,omitempty"`
+	City           string      `xml:"miejscowosc,omitempty"`
+	Country        string      `xml:"kraj,omitempty"`
+	Phone          string      `xml:"telefon,omitempty"`
+	Fax            string      `xml:"fax,omitempty"`
+	Email          string      `xml:"email,omitempty"`
+	Website        string      `xml:"www,omitempty"`
+	AdditionalInfo string      `xml:"dodatkowa_informacja,omitempty"`
+	Type           BuyerType   `xml:"firma_lub_osoba_prywatna,omitempty"`
+	AccountType    AccountType `xml:"rodzaj_konta,omitempty"`
+	ClientID       int64       `xml:"klient_id,omitempty"`
 }
 
-// LineItem represents a single item/line in a document.
-type LineItem struct {
-	Name        string    `xml:"nazwa"`
-	Quantity    Quantity  `xml:"ilosc"`
-	Unit        string    `xml:"jm,omitempty"`
-	VAT         VATRate   `xml:"vat"`
-	GrossValue  Amount    `xml:"wartosc_brutto,omitempty"`
-	NetValue    Amount    `xml:"wartosc_netto,omitempty"`
-	ProductCode string    `xml:"kod_produktu,omitempty"`
-	ProductID   string    `xml:"produkt_id,omitempty"`
-	GTUSymbol   GTUSymbol `xml:"symbol_gtu,omitempty"`
-	PKWiU       string    `xml:"pkwiu,omitempty"`
-	Description string    `xml:"opis,omitempty"`
-	Discount    Amount    `xml:"rabat,omitempty"`
+// Recipient is the optional physical delivery address when it differs from the buyer's registered address (odbiorca).
+type Recipient struct {
+	Name    string `xml:"nazwa,omitempty"`
+	Address string `xml:"ulica_i_numer,omitempty"`
+	Postal  string `xml:"kod_pocztowy,omitempty"`
+	City    string `xml:"miejscowosc,omitempty"`
+	Country string `xml:"kraj,omitempty"`
+	Phone   string `xml:"telefon,omitempty"`
+	Email   string `xml:"email,omitempty"`
 }
 
-// Document represents a full document structure for creation.
-type Document struct {
-	DocumentType     DocumentType  `xml:"typ_faktury"`
-	InvoiceNumber    string        `xml:"numer_faktury,omitempty"`
-	IssueDate        string        `xml:"data_wystawienia"`
-	SaleDate         string        `xml:"data_sprzedazy,omitempty"`
-	PaymentDeadline  string        `xml:"termin_platnosci_data,omitempty"`
-	Currency         string        `xml:"waluta,omitempty"`
-	PaymentMethod    PaymentMethod `xml:"rodzaj_platnosci,omitempty"`
-	Language         Language      `xml:"jezyk,omitempty"`
-	Seller           *Seller       `xml:"sprzedawca,omitempty"`
-	Buyer            *Buyer        `xml:"nabywca,omitempty"`
-	LineItems        []LineItem    `xml:"faktura_pozycje,omitempty"`
-	Notes            string        `xml:"uwagi,omitempty"`
-	InternalNotes    string        `xml:"notatki,omitempty"`
-	PaidAmount       Amount        `xml:"zaplacono,omitempty"`
-	PaymentStatus    PaymentStatus `xml:"status_platnosci,omitempty"`
-	DepartmentID     string        `xml:"dzial_id,omitempty"`
-	WarehouseID      string        `xml:"magazyn_id,omitempty"`
-	ExchangeRate     Amount        `xml:"kurs_waluty,omitempty"`
-	ExchangeRateDate string        `xml:"data_kursu,omitempty"`
-	SplitPayment     string        `xml:"split_payment,omitempty"`
-	ReverseCharge    string        `xml:"odwrotne_obciazenie,omitempty"`
-	CorrectedInvoice string        `xml:"korygowana_faktura,omitempty"`
-	CorrectionReason string        `xml:"powod_korekty,omitempty"`
+// InvoiceItem represents a single line entry on an invoice (faktura_pozycje).
+// It is also reused for corrective invoice before/after positions.
+// The parent struct controls the XML element name via its field tags.
+type InvoiceItem struct {
+	Name           string      `xml:"nazwa"`
+	Quantity       float64     `xml:"ilosc"`
+	Unit           string      `xml:"jm"`
+	VATRate        string      `xml:"vat"`
+	NetValue       float64     `xml:"wartosc_netto,omitempty"`
+	GrossValue     float64     `xml:"wartosc_brutto,omitempty"`
+	UnitNetPrice   float64     `xml:"cena_netto,omitempty"`
+	UnitGrossPrice float64     `xml:"cena_brutto,omitempty"`
+	PKWiU          string      `xml:"pkwiu,omitempty"`
+	GTU            GTUSymbol   `xml:"symbol_gtu,omitempty"`
+	ProductCode    string      `xml:"kod_produktu,omitempty"`
+	ProductID      int64       `xml:"produkt_id,omitempty"`
+	WarehouseID    int64       `xml:"magazyn_id,omitempty"`
+	Discount       float64     `xml:"rabat,omitempty"`
+	Description    string      `xml:"opis,omitempty"`
+	ProductType    ProductType `xml:"rodzaj_produktu,omitempty"`
 }
 
-// DocumentResponse represents the API response after creating/reading a document.
-type DocumentResponse struct {
-	XMLName         xml.Name     `xml:"dokument"`
-	Code            int          `xml:"kod"`
-	Message         string       `xml:"komunikat,omitempty"`
-	DocumentID      DocumentID   `xml:"dokument_id,omitempty"`
-	DocumentNumber  string       `xml:"dokument_nr,omitempty"`
-	DocumentCode    DocumentCode `xml:"unikatowy_kod,omitempty"`
-	GrossTotal      Amount       `xml:"brutto,omitempty"`
-	NetTotal        Amount       `xml:"netto,omitempty"`
-	VATTotal        Amount       `xml:"vat,omitempty"`
-	Currency        string       `xml:"waluta,omitempty"`
-	IssueDate       string       `xml:"data_wystawienia,omitempty"`
-	SaleDate        string       `xml:"data_sprzedazy,omitempty"`
-	PaymentDeadline string       `xml:"termin_platnosci,omitempty"`
-	PaymentMethod   string       `xml:"forma_platnosci,omitempty"`
-	PaymentStatus   string       `xml:"status_platnosci,omitempty"`
-	Seller          *Seller      `xml:"sprzedawca,omitempty"`
-	Buyer           *Buyer       `xml:"nabywca,omitempty"`
+// Payment records a single installment or partial payment against a document.
+type Payment struct {
+	Amount float64       `xml:"kwota"`
+	Date   string        `xml:"data"`
+	Method PaymentMethod `xml:"rodzaj_platnosci,omitempty"`
 }
 
-// UpdateDocumentRequest represents a document update request.
-type UpdateDocumentRequest struct {
-	DocumentID    DocumentID    `xml:"dokument_id"`
-	PaymentStatus PaymentStatus `xml:"status_platnosci,omitempty"`
-	PaidAmount    Amount        `xml:"zaplacono,omitempty"`
-	Notes         string        `xml:"uwagi,omitempty"`
+// Correction holds the metadata linking a corrective invoice to the original document it amends.
+type Correction struct {
+	CorrectedDocumentID int64  `xml:"id_faktury_korygowanej"`
+	Reason              string `xml:"przyczyna_korekty,omitempty"`
+	IncorrectText       string `xml:"tresc_korygowana,omitempty"`
+	CorrectText         string `xml:"tresc_prawidlowa,omitempty"`
 }
 
-// PDFResponse represents the API response for PDF download.
-type PDFResponse struct {
-	XMLName xml.Name `xml:"dokument"`
-	Code    int      `xml:"kod"`
-	Message string   `xml:"komunikat,omitempty"`
-	PDF     string   `xml:"pdf,omitempty"` // Base64 encoded PDF
+// Pagination carries the paging metadata returned by list endpoints.
+type Pagination struct {
+	CurrentPage int `xml:"strona_nr"`
+	TotalPages  int `xml:"strony"`
+	TotalItems  int `xml:"razem"`
+	PerPage     int `xml:"ilosc_na_stronie"`
 }
 
-// SendEmailRequest represents a request to send invoice via email.
+// --------------------------------------------------------------------------
+// Request types
+// --------------------------------------------------------------------------
+
+// GetDocumentRequest is the payload for dokument_odczytaj.php.
+type GetDocumentRequest struct {
+	apiCredential
+	DocumentID int64 `xml:"dokument_id"`
+}
+
+// CreateDocumentRequest is the payload for dokument_dodaj.php.
+//
+// Required fields: DocumentType, IssueDate, PaymentMethod, Buyer (with Name).
+// All other fields are optional and use the API's defaults when omitted.
+type CreateDocumentRequest struct {
+	apiCredential
+
+	// Document identification.
+	DocumentType   DocumentType `xml:"typ_faktury"`
+	DocumentNumber string       `xml:"numer_faktury,omitempty"`
+
+	// Dates (format: YYYY-MM-DD).
+	IssueDate string `xml:"data_wystawienia"`
+	SaleDate  string `xml:"data_sprzedazy,omitempty"`
+
+	// Payment.
+	PaymentMethod PaymentMethod `xml:"rodzaj_platnosci"`
+	PaymentDays   int           `xml:"termin_platnosci_ilosc,omitempty"`
+	PaymentDate   string        `xml:"termin_platnosci_data,omitempty"`
+	PaymentStatus PaymentStatus `xml:"status,omitempty"`
+
+	// Calculation base (net vs gross pricing).
+	SumMethod SumMethod `xml:"obliczaj_sume_wartosci_faktury_wg,omitempty"`
+
+	// Currency.
+	Currency           string             `xml:"waluta,omitempty"`
+	ExchangeRate       float64            `xml:"kurs,omitempty"`
+	CurrencyConversion CurrencyConversion `xml:"kurs_waluta,omitempty"`
+
+	// Document settings.
+	Language Language `xml:"jezyk,omitempty"`
+	Template Template `xml:"szablon,omitempty"`
+	Notes    string   `xml:"uwagi,omitempty"`
+
+	// Department.
+	DepartmentID int64 `xml:"id_dzialy_firmy,omitempty"`
+
+	// Parties.
+	Buyer     Buyer      `xml:"nabywca"`
+	Seller    *Seller    `xml:"sprzedawca,omitempty"`
+	Recipient *Recipient `xml:"odbiorca,omitempty"`
+
+	// Standard invoice items.
+	Items []InvoiceItem `xml:"faktura_pozycje"`
+
+	// Corrective invoice reference and items.
+	Correction  *Correction   `xml:"korekta,omitempty"`
+	ItemsBefore []InvoiceItem `xml:"faktura_pozycje_bylo"`
+	ItemsAfter  []InvoiceItem `xml:"faktura_pozycje_powinno_byc"`
+
+	// Related document IDs (for advance/final invoice linkage).
+	RelatedDocumentIDs []int64 `xml:"dokument_rel_id"`
+
+	// Classification codes.
+	Tags       []string    `xml:"tagi"`
+	JPKV7Codes []JPKV7Code `xml:"JPK_V7"`
+
+	// Email delivery after creation.
+	SendEmail BoolFlag `xml:"wyslij_dokument_do_klienta_emailem,omitempty"`
+
+	// KSeF submission role.
+	KSeFRole KSeFRole `xml:"ksef_rola,omitempty"`
+
+	// Warehouse document generation.
+	CreateWarehouseDoc WarehouseDocCreation `xml:"automatyczne_tworzenie_dokumentu_magazynowego,omitempty"`
+	WarehouseID        int64                `xml:"magazyn_id,omitempty"`
+
+	// OSS (One-Stop Shop) VAT procedure.
+	VATOSSProcedure      int          `xml:"procedura_vat_oss,omitempty"`
+	OSSSaleType          OSSSaleType  `xml:"oss_typ_sprzedazy,omitempty"`
+	OSSShipCountry       string       `xml:"oss_kraj_wysylki,omitempty"`
+	OSSProof1            OSSProofType `xml:"oss_dowod_potwierdzajacy_1,omitempty"`
+	OSSProof1Description string       `xml:"oss_dowod_potwierdzajacy_1_opis,omitempty"`
+	OSSProof2            OSSProofType `xml:"oss_dowod_potwierdzajacy_2,omitempty"`
+	OSSProof2Description string       `xml:"oss_dowod_potwierdzajacy_2_opis,omitempty"`
+
+	// Margin invoice scheme.
+	MarginType MarginType `xml:"typ_marzy,omitempty"`
+
+	// Document subtype.
+	DocumentSubtype DocumentSubtype `xml:"typ_faktur_podtyp,omitempty"`
+
+	// Account type (seller/buyer profile source).
+	AccountType AccountType `xml:"typ_konta,omitempty"`
+
+	// Unit price base.
+	UnitPriceBase UnitPriceBase `xml:"baza_ceny_jednostkowej,omitempty"`
+}
+
+// GetPDFByIDRequest is the payload for the POST variant pdf_p.php.
+// It returns a base64-encoded PDF in the response body.
+type GetPDFByIDRequest struct {
+	apiCredential
+	DocumentID int64 `xml:"dokument_id"`
+}
+
+// SendEmailRequest is the payload for wyslanie_faktury_do_klienta_emailem.php.
 type SendEmailRequest struct {
-	DocumentID DocumentID `xml:"dokument_id"`
-	Email      string     `xml:"email"`
-	Subject    string     `xml:"temat,omitempty"`
-	Message    string     `xml:"tresc,omitempty"`
-	SendCopy   string     `xml:"kopia,omitempty"` // "1" to send copy to sender
+	apiCredential
+	DocumentID int64    `xml:"dokument_id"`
+	AttachPDF  BoolFlag `xml:"zalacz_pdf,omitempty"`
 }
 
-// SendEmailResponse represents the API response for email sending.
-type SendEmailResponse struct {
-	XMLName xml.Name `xml:"dokument"`
-	Code    int      `xml:"kod"`
-	Message string   `xml:"komunikat,omitempty"`
+// DeleteDocumentRequest is the payload for dokument_del.php.
+type DeleteDocumentRequest struct {
+	apiCredential
+	DocumentID int64 `xml:"dokument_id"`
 }
 
-// KSeFResponse represents the API response for KSeF operations.
-type KSeFResponse struct {
-	XMLName    xml.Name `xml:"dokument"`
-	Code       int      `xml:"kod"`
-	Message    string   `xml:"komunikat,omitempty"`
-	KSeFNumber string   `xml:"numer_ksef,omitempty"`
-	KSeFStatus string   `xml:"status_ksef,omitempty"`
+// SendToKSeFRequest is the payload for dokument_ksef_wyslanie.php.
+type SendToKSeFRequest struct {
+	apiCredential
+	DocumentID int64 `xml:"dokument_id"`
 }
 
-// ListDocumentsRequest represents a request to list documents.
+// ListDocumentsRequest is the payload for lista_dokumentow.php.
+// All filter fields are optional; omit them to retrieve all documents.
 type ListDocumentsRequest struct {
-	DateFrom     string `xml:"data_od,omitempty"`
-	DateTo       string `xml:"data_do,omitempty"`
-	UpdatedFrom  string `xml:"aktualizacja_od,omitempty"`
-	UpdatedTo    string `xml:"aktualizacja_do,omitempty"`
-	Page         int    `xml:"strona,omitempty"`
-	Limit        int    `xml:"limit,omitempty"`
-	DocumentType string `xml:"typ,omitempty"`
+	apiCredential
+	DateFrom     string        `xml:"data_od,omitempty"`
+	DateTo       string        `xml:"data_do,omitempty"`
+	UpdatedFrom  string        `xml:"data_modyfikacji_od,omitempty"`
+	UpdatedTo    string        `xml:"data_modyfikacji_do,omitempty"`
+	CreatedFrom  string        `xml:"data_dodania_od,omitempty"`
+	CreatedTo    string        `xml:"data_dodania_do,omitempty"`
+	DepartmentID int64         `xml:"id_dzialy_firmy,omitempty"`
+	DocumentType DocumentType  `xml:"typ_faktury,omitempty"`
+	Status       PaymentStatus `xml:"status,omitempty"`
+	Page         int           `xml:"strona,omitempty"`
+	PerPage      int           `xml:"ilosc_na_stronie,omitempty"`
 }
 
-// DocumentSummary represents a document in a list response.
+// ListDepartmentsRequest is the payload for dokument_lista_dzialow.php.
+type ListDepartmentsRequest struct{ apiCredential }
+
+// ListWarehousesRequest is the payload for lista_magazynow.php.
+type ListWarehousesRequest struct{ apiCredential }
+
+// ListProductsRequest is the payload for lista_produktow.php.
+type ListProductsRequest struct {
+	apiCredential
+	UpdatedFrom string `xml:"data_modyfikacji_od,omitempty"`
+	CreatedFrom string `xml:"data_dodania_od,omitempty"`
+	CreatedTo   string `xml:"data_dodania_do,omitempty"`
+	Page        int    `xml:"strona,omitempty"`
+	PerPage     int    `xml:"ilosc_na_stronie,omitempty"`
+}
+
+// ListProductQuantitiesRequest is the payload for ilosc_produktow_w_magazynie.php.
+type ListProductQuantitiesRequest struct {
+	apiCredential
+	ChangedFrom string `xml:"data_zmiany_od,omitempty"`
+	Page        int    `xml:"strona,omitempty"`
+	PerPage     int    `xml:"ilosc_na_stronie,omitempty"`
+}
+
+// ListClientsRequest is the payload for lista_klientow.php.
+type ListClientsRequest struct {
+	apiCredential
+	UpdatedFrom string `xml:"data_modyfikacji_od,omitempty"`
+	CreatedFrom string `xml:"data_dodania_od,omitempty"`
+	CreatedTo   string `xml:"data_dodania_do,omitempty"`
+	Page        int    `xml:"strona,omitempty"`
+	PerPage     int    `xml:"ilosc_na_stronie,omitempty"`
+}
+
+// ChangeStatusRequest is the payload for dokument_edycja.php.
+type ChangeStatusRequest struct {
+	apiCredential
+	DocumentID    int64         `xml:"dokument_id"`
+	Status        PaymentStatus `xml:"status"`
+	PaymentDate   string        `xml:"data_platnosci,omitempty"`
+	PaymentMethod PaymentMethod `xml:"rodzaj_platnosci,omitempty"`
+	Payments      []Payment     `xml:"platnosc"`
+}
+
+// AddTagsRequest is the payload for tagi_dodawanie.php.
+type AddTagsRequest struct {
+	apiCredential
+	DocumentID int64    `xml:"dokument_id"`
+	Tags       []string `xml:"tag"`
+}
+
+// RemoveTagsRequest is the payload for tagi_kasowanie.php.
+type RemoveTagsRequest struct {
+	apiCredential
+	DocumentID int64    `xml:"dokument_id"`
+	Tags       []string `xml:"tag"`
+}
+
+// --------------------------------------------------------------------------
+// Response types
+// --------------------------------------------------------------------------
+
+// Document is the full document representation returned by GetDocument.
+type Document struct {
+	// Response metadata (present on all responses).
+	Code    ResponseCode `xml:"kod"`
+	Message string       `xml:"komunikat,omitempty"`
+
+	// Document identification.
+	DocumentID     int64        `xml:"dokument_id"`
+	DocumentNumber string       `xml:"numer_faktury"`
+	DocumentType   DocumentType `xml:"typ_faktury"`
+	UniqueCode     string       `xml:"kod_unikatowy,omitempty"`
+
+	// Dates.
+	IssueDate  string `xml:"data_wystawienia"`
+	SaleDate   string `xml:"data_sprzedazy,omitempty"`
+	PaymentDue string `xml:"termin_platnosci_data,omitempty"`
+
+	// Payment.
+	PaymentMethod PaymentMethod `xml:"rodzaj_platnosci"`
+	PaymentStatus PaymentStatus `xml:"status"`
+	PaidAmount    float64       `xml:"zaplacono,omitempty"`
+
+	// Financial totals.
+	NetValue   float64 `xml:"wartosc_netto"`
+	VATValue   float64 `xml:"wartosc_vat"`
+	GrossValue float64 `xml:"wartosc_brutto"`
+
+	// Currency.
+	Currency     string  `xml:"waluta,omitempty"`
+	ExchangeRate float64 `xml:"kurs,omitempty"`
+
+	// Parties.
+	Seller    Seller    `xml:"sprzedawca"`
+	Buyer     Buyer     `xml:"nabywca"`
+	Recipient Recipient `xml:"odbiorca"`
+
+	// Line items.
+	Items []InvoiceItem `xml:"faktura_pozycje"`
+
+	// Correction details (populated for corrective invoices).
+	CorrectedDocumentID     int64  `xml:"id_faktury_korygowanej,omitempty"`
+	CorrectedDocumentNumber string `xml:"numer_faktury_korygowanej,omitempty"`
+	CorrectionReason        string `xml:"przyczyna_korekty,omitempty"`
+	IncorrectText           string `xml:"tresc_korygowana,omitempty"`
+	CorrectText             string `xml:"tresc_prawidlowa,omitempty"`
+
+	// KSeF (National e-Invoice System) data.
+	KSeFNumber string     `xml:"numer_ksef,omitempty"`
+	KSeFDate   string     `xml:"data_nadania_numeru,omitempty"`
+	KSeFStatus KSeFStatus `xml:"ksef_status,omitempty"`
+
+	// Classification.
+	Tags       []string    `xml:"tagi"`
+	JPKV7Codes []JPKV7Code `xml:"JPK_V7"`
+
+	// Department.
+	DepartmentID int64 `xml:"id_dzialy_firmy,omitempty"`
+
+	// Settings.
+	Language Language `xml:"jezyk,omitempty"`
+	Template Template `xml:"szablon,omitempty"`
+	Notes    string   `xml:"uwagi,omitempty"`
+}
+
+// CreateDocumentResponse holds the identifiers assigned to a newly created document.
+type CreateDocumentResponse struct {
+	Code           ResponseCode `xml:"kod"`
+	Message        string       `xml:"komunikat,omitempty"`
+	DocumentID     int64        `xml:"dokument_id"`
+	DocumentNumber string       `xml:"dokument_nr"`
+	UniqueCode     string       `xml:"kod_unikatowy,omitempty"`
+}
+
+// PDFResponse wraps the raw PDF bytes returned by GetPDF or GetPDFByID.
+type PDFResponse struct {
+	PDF []byte
+}
+
+// DocumentSummary is a single row within a ListDocumentsResponse.
 type DocumentSummary struct {
-	ID            string `xml:"id"`
-	Number        string `xml:"numer"`
-	DocumentCode  string `xml:"kod_dokumentu"`
-	Type          string `xml:"typ"`
-	IssueDate     string `xml:"data_wystawienia"`
-	SaleDate      string `xml:"data_sprzedazy"`
-	GrossTotal    Amount `xml:"brutto"`
-	NetTotal      Amount `xml:"netto"`
-	Currency      string `xml:"waluta"`
-	PaymentStatus string `xml:"status_platnosci"`
-	BuyerName     string `xml:"nabywca_nazwa"`
-	BuyerNIP      string `xml:"nabywca_nip"`
+	DocumentID     int64         `xml:"dokument_id"`
+	DocumentNumber string        `xml:"numer_faktury"`
+	DocumentType   DocumentType  `xml:"typ_faktury"`
+	IssueDate      string        `xml:"data_wystawienia"`
+	GrossValue     float64       `xml:"wartosc_brutto"`
+	PaymentStatus  PaymentStatus `xml:"status"`
+	BuyerName      string        `xml:"nabywca_nazwa"`
+	BuyerNIP       string        `xml:"nabywca_nip,omitempty"`
+	Currency       string        `xml:"waluta,omitempty"`
+	UniqueCode     string        `xml:"kod_unikatowy,omitempty"`
 }
 
-// ListDocumentsResponse represents the API response for document listing.
+// ListDocumentsResponse is the response from lista_dokumentow.php.
 type ListDocumentsResponse struct {
-	XMLName   xml.Name          `xml:"dokumenty"`
-	Code      int               `xml:"kod"`
+	Code      ResponseCode      `xml:"kod"`
 	Message   string            `xml:"komunikat,omitempty"`
 	Documents []DocumentSummary `xml:"dokument"`
-	Total     int               `xml:"razem,omitempty"`
-	Page      int               `xml:"strona,omitempty"`
-	Pages     int               `xml:"stron,omitempty"`
+	Pagination
 }
 
-// ListClientsRequest represents a request to list clients.
-type ListClientsRequest struct {
-	Page   int    `xml:"strona,omitempty"`
-	Limit  int    `xml:"limit,omitempty"`
-	Search string `xml:"szukaj,omitempty"`
-}
-
-// ClientSummary represents a client in a list response.
-type ClientSummary struct {
-	ID         string `xml:"id"`
-	Name       string `xml:"nazwa"`
-	NIP        string `xml:"nip"`
-	Street     string `xml:"ulica"`
-	PostalCode string `xml:"kod_pocztowy"`
-	City       string `xml:"miejscowosc"`
-	Country    string `xml:"kraj"`
-	Email      string `xml:"email"`
-	Phone      string `xml:"telefon"`
-}
-
-// ListClientsResponse represents the API response for client listing.
-type ListClientsResponse struct {
-	XMLName xml.Name        `xml:"dokumenty"`
-	Code    int             `xml:"kod"`
-	Message string          `xml:"komunikat,omitempty"`
-	Clients []ClientSummary `xml:"klient"`
-	Total   int             `xml:"razem,omitempty"`
-	Page    int             `xml:"strona,omitempty"`
-	Pages   int             `xml:"stron,omitempty"`
-}
-
-// ListProductsRequest represents a request to list products.
-type ListProductsRequest struct {
-	Page   int    `xml:"strona,omitempty"`
-	Limit  int    `xml:"limit,omitempty"`
-	Search string `xml:"szukaj,omitempty"`
-}
-
-// Product represents a product in a list response.
-type Product struct {
-	ID          string  `xml:"id"`
-	Name        string  `xml:"nazwa"`
-	Code        string  `xml:"kod"`
-	Unit        string  `xml:"jm"`
-	VAT         VATRate `xml:"vat"`
-	NetPrice    Amount  `xml:"cena_netto"`
-	GrossPrice  Amount  `xml:"cena_brutto"`
-	Description string  `xml:"opis"`
-	PKWiU       string  `xml:"pkwiu"`
-}
-
-// ListProductsResponse represents the API response for product listing.
-type ListProductsResponse struct {
-	XMLName  xml.Name  `xml:"dokumenty"`
-	Code     int       `xml:"kod"`
-	Message  string    `xml:"komunikat,omitempty"`
-	Products []Product `xml:"produkt"`
-	Total    int       `xml:"razem,omitempty"`
-	Page     int       `xml:"strona,omitempty"`
-	Pages    int       `xml:"stron,omitempty"`
-}
-
-// Department represents a department/division.
+// Department represents a single business department returned by ListDepartments.
 type Department struct {
-	ID   string `xml:"id"`
-	Name string `xml:"nazwa"`
+	DepartmentID int64  `xml:"dzial_id"`
+	Name         string `xml:"nazwa"`
+	NIP          string `xml:"nip,omitempty"`
+	Address      string `xml:"ulica_i_numer,omitempty"`
+	Postal       string `xml:"kod_pocztowy,omitempty"`
+	City         string `xml:"miejscowosc,omitempty"`
+	Country      string `xml:"kraj,omitempty"`
+	Email        string `xml:"email,omitempty"`
+	Phone        string `xml:"telefon,omitempty"`
+	BankAccount  string `xml:"nr_konta_bankowego,omitempty"`
 }
 
-// ListDepartmentsResponse represents the API response for department listing.
+// ListDepartmentsResponse is the response from dokument_lista_dzialow.php.
 type ListDepartmentsResponse struct {
-	XMLName     xml.Name     `xml:"dokument"`
-	Code        int          `xml:"kod"`
+	Code        ResponseCode `xml:"kod"`
 	Message     string       `xml:"komunikat,omitempty"`
-	Departments []Department `xml:"dzialy>dzial"`
+	Departments []Department `xml:"dzial"`
 }
 
-// Warehouse represents a warehouse.
+// Warehouse represents a single warehouse entry returned by ListWarehouses.
 type Warehouse struct {
-	ID   string `xml:"id"`
-	Name string `xml:"nazwa"`
+	WarehouseID int64  `xml:"magazyn_id"`
+	Name        string `xml:"nazwa"`
+	Description string `xml:"opis,omitempty"`
 }
 
-// ListWarehousesResponse represents the API response for warehouse listing.
+// ListWarehousesResponse is the response from lista_magazynow.php.
 type ListWarehousesResponse struct {
-	XMLName    xml.Name    `xml:"dokumenty"`
-	Code       int         `xml:"kod"`
-	Message    string      `xml:"komunikat,omitempty"`
-	Warehouses []Warehouse `xml:"magazyn"`
+	Code       ResponseCode `xml:"kod"`
+	Message    string       `xml:"komunikat,omitempty"`
+	Warehouses []Warehouse  `xml:"magazyn"`
 }
 
-// TagResponse represents the API response for tag operations.
-type TagResponse struct {
-	XMLName xml.Name `xml:"dokument"`
-	Code    int      `xml:"kod"`
-	Message string   `xml:"komunikat,omitempty"`
+// Product represents a single product/service record returned by ListProducts.
+type Product struct {
+	ProductID    int64       `xml:"produkt_id"`
+	Name         string      `xml:"nazwa"`
+	Code         string      `xml:"kod_produktu,omitempty"`
+	Unit         string      `xml:"jm,omitempty"`
+	VATRate      string      `xml:"vat,omitempty"`
+	NetPrice     float64     `xml:"cena_netto,omitempty"`
+	GrossPrice   float64     `xml:"cena_brutto,omitempty"`
+	Type         ProductType `xml:"typ_produktu,omitempty"`
+	PKWiU        string      `xml:"pkwiu,omitempty"`
+	GTU          GTUSymbol   `xml:"symbol_gtu,omitempty"`
+	Description  string      `xml:"opis,omitempty"`
+	CreatedDate  string      `xml:"data_dodania,omitempty"`
+	ModifiedDate string      `xml:"data_modyfikacji,omitempty"`
 }
 
-// InventoryRequest represents a request to get inventory quantities.
-type InventoryRequest struct {
-	WarehouseID string `xml:"magazyn_id,omitempty"`
-	ProductID   string `xml:"produkt_id,omitempty"`
+// ListProductsResponse is the response from lista_produktow.php.
+type ListProductsResponse struct {
+	Code     ResponseCode `xml:"kod"`
+	Message  string       `xml:"komunikat,omitempty"`
+	Products []Product    `xml:"produkt"`
+	Pagination
 }
 
-// InventoryItem represents an item in inventory.
-type InventoryItem struct {
-	ProductID   string   `xml:"produkt_id"`
-	ProductName string   `xml:"nazwa"`
-	ProductCode string   `xml:"kod"`
-	Quantity    Quantity `xml:"ilosc"`
-	Unit        string   `xml:"jm"`
-	WarehouseID string   `xml:"magazyn_id"`
+// ProductQuantity holds the stock count for a product in a specific warehouse.
+type ProductQuantity struct {
+	ProductID    int64   `xml:"produkt_id"`
+	WarehouseID  int64   `xml:"magazyn_id"`
+	Quantity     float64 `xml:"ilosc"`
+	ModifiedDate string  `xml:"data_modyfikacji,omitempty"`
 }
 
-// InventoryResponse represents the API response for inventory queries.
-type InventoryResponse struct {
-	XMLName xml.Name        `xml:"dokumenty"`
-	Code    int             `xml:"kod"`
-	Message string          `xml:"komunikat,omitempty"`
-	Items   []InventoryItem `xml:"produkt"`
+// ListProductQuantitiesResponse is the response from ilosc_produktow_w_magazynie.php.
+type ListProductQuantitiesResponse struct {
+	Code       ResponseCode      `xml:"kod"`
+	Message    string            `xml:"komunikat,omitempty"`
+	Quantities []ProductQuantity `xml:"produkt"`
+	Pagination
 }
 
-// GenericResponse represents a generic API response.
-type GenericResponse struct {
-	XMLName xml.Name `xml:"dokument"`
-	Code    int      `xml:"kod"`
-	Message string   `xml:"komunikat,omitempty"`
+// Counterparty represents a client/customer record returned by ListClients.
+type Counterparty struct {
+	ClientID     int64     `xml:"klient_id"`
+	Name         string    `xml:"nazwa"`
+	NIP          string    `xml:"nip,omitempty"`
+	REGON        string    `xml:"regon,omitempty"`
+	Address      string    `xml:"ulica_i_numer,omitempty"`
+	Postal       string    `xml:"kod_pocztowy,omitempty"`
+	City         string    `xml:"miejscowosc,omitempty"`
+	Country      string    `xml:"kraj,omitempty"`
+	Phone        string    `xml:"telefon,omitempty"`
+	Email        string    `xml:"email,omitempty"`
+	Type         BuyerType `xml:"firma_lub_osoba_prywatna,omitempty"`
+	CreatedDate  string    `xml:"data_dodania,omitempty"`
+	ModifiedDate string    `xml:"data_modyfikacji,omitempty"`
+}
+
+// ListClientsResponse is the response from lista_klientow.php.
+type ListClientsResponse struct {
+	Code    ResponseCode   `xml:"kod"`
+	Message string         `xml:"komunikat,omitempty"`
+	Clients []Counterparty `xml:"klient"`
+	Pagination
+}
+
+// ChangeStatusResponse is the response from dokument_edycja.php.
+type ChangeStatusResponse struct {
+	Code       ResponseCode  `xml:"kod"`
+	Message    string        `xml:"komunikat,omitempty"`
+	Status     PaymentStatus `xml:"status"`
+	PaidAmount float64       `xml:"zaplacono,omitempty"`
+}
+
+// pdfPostResponse is the internal response type for pdf_p.php.
+// It returns the PDF as a base64-encoded string in the <pdf> element.
+type pdfPostResponse struct {
+	Code    ResponseCode `xml:"kod"`
+	Message string       `xml:"komunikat,omitempty"`
+	PDF     string       `xml:"pdf"`
 }

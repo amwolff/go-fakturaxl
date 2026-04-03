@@ -1,4 +1,3 @@
-// Package fakturaxl provides a Go client for the Faktura XL Polish accounting software API.
 package fakturaxl
 
 import (
@@ -8,273 +7,290 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"golang.org/x/time/rate"
 )
 
 const (
-	// DefaultBaseURL is the default API base URL.
-	DefaultBaseURL = "https://program.fakturaxl.pl/api"
-	// DefaultTimeout is the default HTTP client timeout.
-	DefaultTimeout = 30 * time.Second
-	// Version is the client library version.
-	Version = "devel"
-	// userAgent is the User-Agent header sent with all requests.
-	userAgent = "go-fakturaxl/" + Version
+	defaultBaseURL     = "https://program.fakturaxl.pl/api/"
+	defaultHTTPTimeout = 300 * time.Second
+	userAgent          = "go-fakturaxl"
+
+	// maxResponseBytes caps the size of any single HTTP response body.
+	// It guards against unbounded memory growth from misbehaving servers.
+	maxResponseBytes = 32 << 20 // 32 MiB
 )
 
-// API endpoint constants.
+// Limiter indices – derived from iota so the count is always self-consistent.
 const (
-	endpointCreateDocument  = "dokument_dodaj.php"
+	limiterGetDocument = iota
+	limiterCreateDocument
+	limiterGetPDF
+	limiterSendEmail
+	limiterDeleteDocument
+	limiterSendToKSeF
+	limiterListDepartments
+	limiterListDocuments
+	limiterListWarehouses
+	limiterListProducts
+	limiterListProductQtys
+	limiterListClients
+	limiterChangeStatus
+	limiterAddTags
+	limiterRemoveTags
+
+	limiterCount // must remain last
+)
+
+const (
 	endpointGetDocument     = "dokument_odczytaj.php"
-	endpointUpdateDocument  = "dokument_edycja.php"
-	endpointDeleteDocument  = "dokument_del.php"
-	endpointGetPDF          = "pdf_p.php"
+	endpointCreateDocument  = "dokument_dodaj.php"
+	endpointGetPDFGet       = "pdf.php"
+	endpointGetPDFPost      = "pdf_p.php"
 	endpointSendEmail       = "wyslanie_faktury_do_klienta_emailem.php"
-	endpointKSeFSubmit      = "dokument_ksef_wyslanie.php"
-	endpointKSeFGetNumber   = "dokument_ksef_pobranie_nadanego_numeru.php"
+	endpointDeleteDocument  = "dokument_del.php"
+	endpointSendToKSeF      = "dokument_ksef_wyslanie.php"
+	endpointListDepartments = "dokument_lista_dzialow.php"
 	endpointListDocuments   = "lista_dokumentow.php"
-	endpointListClients     = "lista_klientow.php"
-	endpointListProducts    = "lista_produktow.php"
-	endpointListDepartments = "lista_dzialow.php"
 	endpointListWarehouses  = "lista_magazynow.php"
+	endpointListProducts    = "lista_produktow.php"
+	endpointListProductQtys = "ilosc_produktow_w_magazynie.php"
+	endpointListClients     = "lista_klientow.php"
+	endpointChangeStatus    = "dokument_edycja.php"
 	endpointAddTags         = "tagi_dodawanie.php"
 	endpointRemoveTags      = "tagi_kasowanie.php"
-	endpointGetInventory    = "ilosc_produktow_w_magazynie.php"
 )
 
-// Rate limits per endpoint as specified by Faktura XL API documentation.
-// See: https://www.fakturaxl.pl/api
-var endpointRateLimits = map[string]rate.Limit{
-	endpointCreateDocument: rate.Limit(0.5), // 1 request per 2 seconds
-	endpointListDocuments:  rate.Limit(0.2), // 1 request per 5 seconds
-	endpointListProducts:   rate.Limit(0.1), // 1 request per 10 seconds
-	endpointGetInventory:   rate.Limit(0.1), // 1 request per 10 seconds
-	endpointListClients:    rate.Limit(0.1), // 1 request per 10 seconds
-	// All other endpoints: 1 request per 1 second (defaultEndpointRate)
-}
-
-const (
-	defaultEndpointRate = rate.Limit(1)
-	defaultBurst        = 1
-)
-
-// Client is a Faktura XL API client.
+// Client is an authenticated FakturaXL API client.
+// It is safe for concurrent use.
+// Each endpoint has its own rate limiter that serializes requests transparently.
 type Client struct {
-	baseURL      string
-	apiToken     string
-	httpClient   *http.Client
-	rateLimiters map[string]*rate.Limiter
+	apiToken   string
+	baseURL    string
+	httpClient *http.Client
+	limiters   [limiterCount]*rate.Limiter
 }
 
 // Option configures a Client.
-type Option func(*Client)
+// An Option may return an error to signal invalid configuration.
+type Option func(*Client) error
 
-// WithBaseURL sets a custom base URL for the API.
-func WithBaseURL(url string) Option {
-	return func(c *Client) {
-		c.baseURL = url
+// WithHTTPClient overrides the default HTTP client (which has a 300-second timeout).
+// The caller is responsible for setting an appropriate timeout on the supplied client.
+// The default timeout guarantee no longer applies.
+func WithHTTPClient(hc *http.Client) Option {
+	return func(c *Client) error {
+		c.httpClient = hc
+		return nil
 	}
 }
 
-// WithHTTPClient sets a custom HTTP client.
-func WithHTTPClient(client *http.Client) Option {
-	return func(c *Client) {
-		c.httpClient = client
-	}
-}
-
-// Internal request types with APIToken for XML marshaling.
-// These wrap user-provided types and add the required APIToken field.
-
-type documentRequest struct {
-	XMLName  xml.Name `xml:"dokument"`
-	APIToken string   `xml:"api_token"`
-	Document
-}
-
-type updateDocumentRequest struct {
-	XMLName  xml.Name `xml:"dokument"`
-	APIToken string   `xml:"api_token"`
-	UpdateDocumentRequest
-}
-
-type sendEmailRequest struct {
-	XMLName  xml.Name `xml:"dokument"`
-	APIToken string   `xml:"api_token"`
-	SendEmailRequest
-}
-
-type listDocumentsRequest struct {
-	XMLName  xml.Name `xml:"dokument"`
-	APIToken string   `xml:"api_token"`
-	ListDocumentsRequest
-}
-
-type listClientsRequest struct {
-	XMLName  xml.Name `xml:"dokument"`
-	APIToken string   `xml:"api_token"`
-	ListClientsRequest
-}
-
-type listProductsRequest struct {
-	XMLName  xml.Name `xml:"dokument"`
-	APIToken string   `xml:"api_token"`
-	ListProductsRequest
-}
-
-type inventoryRequest struct {
-	XMLName  xml.Name `xml:"dokument"`
-	APIToken string   `xml:"api_token"`
-	InventoryRequest
-}
-
-// Simple internal request types for operations with only documentID parameter.
-type documentIDRequest struct {
-	XMLName    xml.Name   `xml:"dokument"`
-	APIToken   string     `xml:"api_token"`
-	DocumentID DocumentID `xml:"dokument_id"`
-}
-
-// Internal request type for tag operations.
-type tagRequest struct {
-	XMLName    xml.Name   `xml:"dokument"`
-	APIToken   string     `xml:"api_token"`
-	DocumentID DocumentID `xml:"dokument_id"`
-	Tags       string     `xml:"tagi"`
-}
-
-// Internal request type for list operations with no parameters.
-type apiTokenRequest struct {
-	XMLName  xml.Name `xml:"dokument"`
-	APIToken string   `xml:"api_token"`
-}
-
-// allEndpoints lists all API endpoints for pre-initializing rate limiters.
-var allEndpoints = []string{
-	endpointCreateDocument,
-	endpointGetDocument,
-	endpointUpdateDocument,
-	endpointDeleteDocument,
-	endpointGetPDF,
-	endpointSendEmail,
-	endpointKSeFSubmit,
-	endpointKSeFGetNumber,
-	endpointListDocuments,
-	endpointListClients,
-	endpointListProducts,
-	endpointListDepartments,
-	endpointListWarehouses,
-	endpointAddTags,
-	endpointRemoveTags,
-	endpointGetInventory,
-}
-
-// New creates a new Faktura XL API client.
-func New(apiToken string, opts ...Option) *Client {
-	c := &Client{
-		baseURL:      DefaultBaseURL,
-		apiToken:     apiToken,
-		httpClient:   &http.Client{Timeout: DefaultTimeout},
-		rateLimiters: make(map[string]*rate.Limiter, len(allEndpoints)),
-	}
-
-	for _, opt := range opts {
-		opt(c)
-	}
-
-	// Pre-initialize rate limiters for all endpoints
-	for _, endpoint := range allEndpoints {
-		r := defaultEndpointRate
-		if endpointRate, ok := endpointRateLimits[endpoint]; ok {
-			r = endpointRate
+// WithBaseURL overrides the API base URL.
+// Primarily useful for tests that point at a local mock server.
+// The URL must end with a slash and use the http or https scheme.
+func WithBaseURL(u string) Option {
+	return func(c *Client) error {
+		if !strings.HasSuffix(u, "/") {
+			return fmt.Errorf("fakturaxl: WithBaseURL: URL must end with a slash")
 		}
-		c.rateLimiters[endpoint] = rate.NewLimiter(r, defaultBurst)
+		parsed, err := url.ParseRequestURI(u)
+		if err != nil {
+			return fmt.Errorf("fakturaxl: WithBaseURL: invalid URL: %w", err)
+		}
+		if parsed.Scheme != "https" && parsed.Scheme != "http" {
+			return fmt.Errorf("fakturaxl: WithBaseURL: URL must use https or http scheme, got %q", parsed.Scheme)
+		}
+		c.baseURL = u
+		return nil
+	}
+}
+
+// NewClient constructs a Client authenticated with apiToken.
+// Options are applied in order.
+func NewClient(apiToken string, opts ...Option) (*Client, error) {
+	if apiToken == "" {
+		return nil, fmt.Errorf("fakturaxl: apiToken must not be empty")
+	}
+	c := &Client{
+		apiToken: apiToken,
+		baseURL:  defaultBaseURL,
+		httpClient: &http.Client{
+			Timeout: defaultHTTPTimeout,
+		},
+		limiters: newLimiters(),
+	}
+	for _, o := range opts {
+		if err := o(c); err != nil {
+			return nil, err
+		}
+	}
+	return c, nil
+}
+
+// newLimiters creates one rate.Limiter per endpoint with the documented limits.
+func newLimiters() [limiterCount]*rate.Limiter {
+	one := func(d time.Duration) *rate.Limiter {
+		return rate.NewLimiter(rate.Every(d), 1)
+	}
+	return [limiterCount]*rate.Limiter{
+		limiterGetDocument:     one(time.Second),      // 1/s
+		limiterCreateDocument:  one(2 * time.Second),  // 1/2s
+		limiterGetPDF:          one(time.Second),      // 1/s
+		limiterSendEmail:       one(time.Second),      // 1/s
+		limiterDeleteDocument:  one(time.Second),      // 1/s
+		limiterSendToKSeF:      one(time.Second),      // 1/s
+		limiterListDepartments: one(time.Second),      // 1/s
+		limiterListDocuments:   one(5 * time.Second),  // 1/5s
+		limiterListWarehouses:  one(time.Second),      // 1/s
+		limiterListProducts:    one(10 * time.Second), // 1/10s
+		limiterListProductQtys: one(10 * time.Second), // 1/10s
+		limiterListClients:     one(10 * time.Second), // 1/10s
+		limiterChangeStatus:    one(time.Second),      // 1/s
+		limiterAddTags:         one(time.Second),      // 1/s
+		limiterRemoveTags:      one(time.Second),      // 1/s
+	}
+}
+
+// apiCredential carries the XML root element and API token for request marshaling.
+// Client methods set APIToken automatically; callers should not modify it.
+type apiCredential struct {
+	XMLName  xml.Name `xml:"root"`
+	APIToken string   `xml:"api_token"` //nolint:gosec
+}
+
+// do executes a single XML POST request against the named endpoint.
+// It applies the appropriate rate limiter before sending.
+//
+// reqBody is marshaled to XML and sent as the request body.
+// The response XML is unmarshaled into respDest.
+// If successCode is non-zero the response code must match it exactly.
+// Passing zero is appropriate for list endpoints that do not emit a success code.
+func (c *Client) do(
+	ctx context.Context,
+	limiterIdx int,
+	endpoint string,
+	reqBody any,
+	respDest any,
+	successCode ResponseCode,
+) error {
+	if err := c.limiters[limiterIdx].Wait(ctx); err != nil {
+		return fmt.Errorf("fakturaxl: rate limiter: %w", err)
 	}
 
-	return c
-}
-
-// getLimiter returns the rate limiter for the given endpoint.
-func (c *Client) getLimiter(endpoint string) *rate.Limiter {
-	return c.rateLimiters[endpoint]
-}
-
-// errorResponse is used to parse error responses from the API.
-// Error responses always use <dokument> root element with status code and message.
-type errorResponse struct {
-	XMLName xml.Name `xml:"dokument"`
-	Code    int      `xml:"kod"`
-	Message string   `xml:"komunikat,omitempty"`
-}
-
-// do performs an HTTP request with rate limiting and error handling.
-func (c *Client) do(ctx context.Context, endpoint string, request any, response any) error {
-	// Get or create the rate limiter for this endpoint
-	limiter := c.getLimiter(endpoint)
-
-	// Wait for rate limiter
-	if err := limiter.Wait(ctx); err != nil {
-		return fmt.Errorf("rate limiter: %w", err)
-	}
-
-	// Marshal request to XML
-	xmlData, err := xml.Marshal(request)
+	data, err := xml.Marshal(reqBody)
 	if err != nil {
-		return fmt.Errorf("marshal request: %w", err)
+		return fmt.Errorf("fakturaxl: marshal request: %w", err)
 	}
+	body := append([]byte(xml.Header), data...)
 
-	// Add XML declaration
-	xmlData = append([]byte(xml.Header), xmlData...)
-
-	// Create HTTP request
-	url := c.baseURL + "/" + endpoint
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(xmlData))
+	req, err := http.NewRequestWithContext(
+		ctx,
+		http.MethodPost,
+		c.baseURL+endpoint,
+		bytes.NewReader(body),
+	)
 	if err != nil {
-		return fmt.Errorf("create request: %w", err)
+		return fmt.Errorf("fakturaxl: create request: %w", err)
 	}
-
 	req.Header.Set("Content-Type", "application/xml; charset=utf-8")
 	req.Header.Set("User-Agent", userAgent)
 
-	// Execute request
-	resp, err := c.httpClient.Do(req)
+	resp, err := c.httpClient.Do(req) //nolint:gosec // baseURL is caller-controlled by design (WithBaseURL option).
 	if err != nil {
-		return fmt.Errorf("execute request: %w", err)
+		return fmt.Errorf("fakturaxl: http: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	// Read response body
-	body, err := io.ReadAll(resp.Body)
+	lr := io.LimitReader(resp.Body, maxResponseBytes+1)
+	respData, err := io.ReadAll(lr)
 	if err != nil {
-		return fmt.Errorf("read response: %w", err)
+		return fmt.Errorf("fakturaxl: read response: %w", err)
+	}
+	if len(respData) > maxResponseBytes {
+		return fmt.Errorf("fakturaxl: response from %s exceeds %d bytes", endpoint, maxResponseBytes)
 	}
 
-	// Check HTTP status
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, string(body))
+	// First pass: extract the response code without caring about the root element name or the remaining fields.
+	var codeCheck struct {
+		Code    ResponseCode `xml:"kod"`
+		Message string       `xml:"komunikat"`
+	}
+	// Best-effort; ignore unmarshal errors at this stage.
+	_ = xml.Unmarshal(respData, &codeCheck)
+
+	if err := checkCode(codeCheck.Code, codeCheck.Message, successCode); err != nil {
+		return err
 	}
 
-	// First, try to unmarshal into the expected response type
-	if err := xml.Unmarshal(body, response); err != nil {
-		// If unmarshal fails, it might be an error response with <dokument> root
-		// Try to parse it as an error response
-		var errResp errorResponse
-		if xmlErr := xml.Unmarshal(body, &errResp); xmlErr == nil {
-			// Successfully parsed as error response, check if it's actually an error
-			if apiErr := errorFromCode(errResp.Code, errResp.Message); apiErr != nil {
-				return apiErr
-			}
+	if respDest != nil {
+		if err := xml.Unmarshal(respData, respDest); err != nil {
+			return fmt.Errorf("fakturaxl: unmarshal response: %w", err)
 		}
-		// If error response parsing also failed or it wasn't an error, return original error
-		return fmt.Errorf("unmarshal response: %w", err)
 	}
 
 	return nil
 }
 
-// checkResponse checks the API response code and returns an error if not successful.
-func checkResponse(code int, message string) error {
-	return errorFromCode(code, message)
+// doGet performs a GET request against endpoint with the supplied query parameters.
+// It applies the appropriate rate limiter before sending.
+// It returns the raw response body, which for pdf.php is the binary PDF data.
+//
+// Note: the api_token is passed as a URL query parameter for this endpoint, which may expose it in server logs.
+// Prefer GetPDFByID (POST variant) when token confidentiality in logs is required.
+func (c *Client) doGet(
+	ctx context.Context,
+	limiterIdx int,
+	endpoint string,
+	params url.Values,
+) ([]byte, error) {
+	if err := c.limiters[limiterIdx].Wait(ctx); err != nil {
+		return nil, fmt.Errorf("fakturaxl: rate limiter: %w", err)
+	}
+
+	u := c.baseURL + endpoint
+	if len(params) > 0 {
+		u += "?" + params.Encode()
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, fmt.Errorf("fakturaxl: create request: %w", err)
+	}
+	req.Header.Set("User-Agent", userAgent)
+
+	resp, err := c.httpClient.Do(req) //nolint:gosec // baseURL is caller-controlled by design (WithBaseURL option).
+	if err != nil {
+		return nil, fmt.Errorf("fakturaxl: http: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	lr := io.LimitReader(resp.Body, maxResponseBytes+1)
+	data, err := io.ReadAll(lr)
+	if err != nil {
+		return nil, fmt.Errorf("fakturaxl: read response: %w", err)
+	}
+	if len(data) > maxResponseBytes {
+		return nil, fmt.Errorf("fakturaxl: response from %s exceeds %d bytes", endpoint, maxResponseBytes)
+	}
+	if len(data) == 0 {
+		return nil, fmt.Errorf("fakturaxl: %s: empty response body", endpoint)
+	}
+
+	// If the server returned XML (error response) rather than binary PDF, surface the error code.
+	if data[0] == '<' {
+		var codeCheck struct {
+			Code    ResponseCode `xml:"kod"`
+			Message string       `xml:"komunikat"`
+		}
+		if xmlErr := xml.Unmarshal(data, &codeCheck); xmlErr == nil && codeCheck.Code != 0 {
+			if err := checkCode(codeCheck.Code, codeCheck.Message, 0); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	return data, nil
 }
